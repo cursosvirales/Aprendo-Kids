@@ -73,8 +73,13 @@ export interface UserPreferences {
   voiceURI?: string;
 }
 
+export type AgeGroup = '6-7' | '8-9' | '10-12';
+
 export interface AppState {
+  profileId: string;
   studentName: string;
+  ageGroup: AgeGroup;
+  createdAt: string;
   points: number;
   stars: number;
   currentStreak: number;

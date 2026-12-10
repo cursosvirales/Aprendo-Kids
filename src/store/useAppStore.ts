@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { MULTI_ACCESSORIES } from '../data/tablesData';
 import type {
   ActivityRecord,
+  AgeGroup,
   AppState,
   GameId,
   TableStat,
@@ -9,7 +10,9 @@ import type {
 } from '../types';
 import { factKey } from '../utils/mathEngine';
 
-const STORAGE_KEY = 'aprendo_kids_multiplicar_v1';
+const LEGACY_STORAGE_KEY = 'aprendo_kids_multiplicar_v1';
+const PROFILES_KEY = 'aprendo_kids_mult_profiles_v1';
+const ACTIVE_PROFILE_KEY = 'aprendo_kids_mult_active_profile_v1';
 
 function createInitialTableStats(): Record<number, TableStat> {
   const stats: Record<number, TableStat> = {};
@@ -26,9 +29,17 @@ function createInitialTableStats(): Record<number, TableStat> {
   return stats;
 }
 
-export function createInitialState(): AppState {
+export function createInitialState(
+  name = '',
+  ageGroup: AgeGroup = '8-9',
+  equippedAccessory = 'explorer'
+): AppState {
+  const unlocked = new Set(['explorer', equippedAccessory]);
   return {
-    studentName: '',
+    profileId: `kid_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    studentName: name.trim(),
+    ageGroup,
+    createdAt: new Date().toISOString(),
     points: 0,
     stars: 0,
     currentStreak: 0,
@@ -48,8 +59,8 @@ export function createInitialState(): AppState {
       treasure: { bestScore: 0, highestLevel: 0, plays: 0 },
     },
     unlockedTrophies: [],
-    unlockedAccessories: ['explorer'],
-    equippedAccessory: 'explorer',
+    unlockedAccessories: Array.from(unlocked),
+    equippedAccessory,
     practiceTimeSeconds: 0,
     activityHistory: [],
     masteredAllDate: null,
@@ -64,41 +75,71 @@ export function createInitialState(): AppState {
   };
 }
 
-function loadState(): AppState {
-  if (typeof window === 'undefined') return createInitialState();
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as Partial<AppState>;
-    const initial = createInitialState();
-    const mergedTableStats = { ...initial.tableStats };
-    if (parsed.tableStats) {
-      for (let t = 1; t <= 10; t++) {
-        if (parsed.tableStats[t]) {
-          mergedTableStats[t] = { ...mergedTableStats[t], ...parsed.tableStats[t], table: t };
-        }
+function normalizeState(parsed: Partial<AppState>): AppState {
+  const initial = createInitialState();
+  const mergedTableStats = { ...initial.tableStats };
+  if (parsed.tableStats) {
+    for (let t = 1; t <= 10; t++) {
+      if (parsed.tableStats[t]) {
+        mergedTableStats[t] = { ...mergedTableStats[t], ...parsed.tableStats[t], table: t };
       }
     }
-    return {
-      ...initial,
-      ...parsed,
-      tableStats: mergedTableStats,
-      timeChallengeRecords: {
-        ...initial.timeChallengeRecords,
-        ...(parsed.timeChallengeRecords || {}),
-      },
-      gameStats: {
-        ...initial.gameStats,
-        ...(parsed.gameStats || {}),
-      },
-      preferences: {
-        ...initial.preferences,
-        ...(parsed.preferences || {}),
-      },
-    };
-  } catch {
-    return createInitialState();
   }
+  return {
+    ...initial,
+    ...parsed,
+    profileId: parsed.profileId || initial.profileId,
+    ageGroup: parsed.ageGroup || '8-9',
+    createdAt: parsed.createdAt || initial.createdAt,
+    tableStats: mergedTableStats,
+    timeChallengeRecords: {
+      ...initial.timeChallengeRecords,
+      ...(parsed.timeChallengeRecords || {}),
+    },
+    gameStats: {
+      ...initial.gameStats,
+      ...(parsed.gameStats || {}),
+    },
+    preferences: {
+      ...initial.preferences,
+      ...(parsed.preferences || {}),
+    },
+  };
+}
+
+function loadInitialProfiles(): { profiles: AppState[]; activeId: string } {
+  if (typeof window === 'undefined') {
+    const starter = createInitialState();
+    return { profiles: [starter], activeId: starter.profileId };
+  }
+
+  try {
+    const rawList = window.localStorage.getItem(PROFILES_KEY);
+    if (rawList) {
+      const parsed = JSON.parse(rawList) as Partial<AppState>[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const normalized = parsed.map(normalizeState);
+        const savedActive = window.localStorage.getItem(ACTIVE_PROFILE_KEY);
+        const activeId =
+          savedActive && normalized.some((p) => p.profileId === savedActive)
+            ? savedActive
+            : normalized[0].profileId;
+        return { profiles: normalized, activeId };
+      }
+    }
+
+    // Seamlessly migrate single-student legacy storage if present
+    const legacyRaw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacyRaw) {
+      const migrated = normalizeState(JSON.parse(legacyRaw) as Partial<AppState>);
+      return { profiles: [migrated], activeId: migrated.profileId };
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
+  const starter = createInitialState();
+  return { profiles: [starter], activeId: starter.profileId };
 }
 
 function computeUnlockedTrophies(state: AppState): string[] {
@@ -141,115 +182,182 @@ function computeUnlockedAccessories(state: AppState): string[] {
 }
 
 export function useAppStore() {
-  const [state, setState] = useState<AppState>(() => loadState());
+  const initial = useMemo(() => loadInitialProfiles(), []);
+  const [profiles, setProfiles] = useState<AppState[]>(initial.profiles);
+  const [activeProfileId, setActiveProfileIdState] = useState<string>(initial.activeId);
 
-  // Persist to localStorage automatically
+  const state = useMemo(
+    () => profiles.find((p) => p.profileId === activeProfileId) || profiles[0],
+    [profiles, activeProfileId]
+  );
+
+  // Persist profiles & active id to localStorage automatically
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      window.localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
+      window.localStorage.setItem(ACTIVE_PROFILE_KEY, activeProfileId);
     } catch {
       // Ignore quota errors
     }
-  }, [state]);
+  }, [profiles, activeProfileId]);
 
   // Apply reduced-motion class to root element
   useEffect(() => {
     document.documentElement.classList.toggle('reduced-motion', state.preferences.reducedMotion);
   }, [state.preferences.reducedMotion]);
 
-  const setStudentName = useCallback((name: string) => {
-    setState((prev) => ({ ...prev, studentName: name.trim() }));
+  const updateActive = useCallback(
+    (updater: (prev: AppState) => AppState) => {
+      setProfiles((list) =>
+        list.map((p) => (p.profileId === state.profileId ? updater(p) : p))
+      );
+    },
+    [state.profileId]
+  );
+
+  const selectProfile = useCallback((profileId: string) => {
+    setActiveProfileIdState(profileId);
   }, []);
 
-  const updatePreferences = useCallback((patch: Partial<UserPreferences>) => {
-    setState((prev) => ({
-      ...prev,
-      preferences: { ...prev.preferences, ...patch },
-    }));
-  }, []);
+  const createProfile = useCallback(
+    (name: string, ageGroup: AgeGroup, accessory = 'explorer') => {
+      const created = createInitialState(name, ageGroup, accessory);
+      // Preserve current audio/voice preferences for seamless switching
+      created.preferences = { ...state.preferences };
+      setProfiles((prev) => [...prev, created]);
+      setActiveProfileIdState(created.profileId);
+    },
+    [state.preferences]
+  );
 
-  const addPracticeTime = useCallback((seconds: number) => {
-    if (seconds <= 0) return;
-    setState((prev) => ({
-      ...prev,
-      practiceTimeSeconds: prev.practiceTimeSeconds + seconds,
-    }));
-  }, []);
+  const deleteProfile = useCallback(
+    (profileId: string) => {
+      setProfiles((prev) => {
+        if (prev.length <= 1) return prev;
+        const next = prev.filter((p) => p.profileId !== profileId);
+        if (activeProfileId === profileId && next[0]) {
+          setActiveProfileIdState(next[0].profileId);
+        }
+        return next;
+      });
+    },
+    [activeProfileId]
+  );
 
-  const markFactStudied = useCallback((table: number, multiplier: number) => {
-    setState((prev) => {
-      const current = prev.tableStats[table];
-      if (!current || current.studiedFacts.includes(multiplier)) return prev;
-      const studiedFacts = [...current.studiedFacts, multiplier].sort((a, b) => a - b);
-      const justCompletedTable = studiedFacts.length === 10;
-      const nextStars = prev.stars + (justCompletedTable ? 2 : 0);
-      const nextPoints = prev.points + (justCompletedTable ? 20 : 2);
-      const nextState: AppState = {
+  const setStudentName = useCallback(
+    (name: string) => {
+      updateActive((prev) => ({ ...prev, studentName: name.trim() }));
+    },
+    [updateActive]
+  );
+
+  const setAgeGroup = useCallback(
+    (ageGroup: AgeGroup) => {
+      updateActive((prev) => ({ ...prev, ageGroup }));
+    },
+    [updateActive]
+  );
+
+  const updatePreferences = useCallback(
+    (patch: Partial<UserPreferences>) => {
+      updateActive((prev) => ({
         ...prev,
-        stars: nextStars,
-        points: nextPoints,
-        tableStats: {
-          ...prev.tableStats,
-          [table]: { ...current, studiedFacts },
-        },
-      };
-      nextState.unlockedTrophies = computeUnlockedTrophies(nextState);
-      nextState.unlockedAccessories = computeUnlockedAccessories(nextState);
-      return nextState;
-    });
-  }, []);
+        preferences: { ...prev.preferences, ...patch },
+      }));
+    },
+    [updateActive]
+  );
 
-  const recordAnswer = useCallback((a: number, b: number, isCorrect: boolean) => {
-    setState((prev) => {
-      const key = factKey(a, b);
-      const existingFact = prev.factStats[key] || {
-        a,
-        b,
-        attempts: 0,
-        correct: 0,
-        wrong: 0,
-        lastSeen: Date.now(),
-      };
-      const updatedFact = {
-        ...existingFact,
-        attempts: existingFact.attempts + 1,
-        correct: existingFact.correct + (isCorrect ? 1 : 0),
-        wrong: existingFact.wrong + (isCorrect ? 0 : 1),
-        lastSeen: Date.now(),
-      };
-
-      const nextStreak = isCorrect ? prev.currentStreak + 1 : 0;
-      const nextBestStreak = Math.max(prev.bestStreak, nextStreak);
-      // 10 points per correct answer + streak bonus every 3 consecutive correct answers
-      const streakBonus = isCorrect && nextStreak > 0 && nextStreak % 3 === 0 ? 5 : 0;
-      const addedPoints = isCorrect ? 10 + streakBonus : 0;
-
-      const tableStat = prev.tableStats[a];
-      const updatedTableStat: TableStat = {
-        ...tableStat,
-        attempts: tableStat.attempts + 1,
-        correct: tableStat.correct + (isCorrect ? 1 : 0),
-      };
-
-      const nextState: AppState = {
+  const addPracticeTime = useCallback(
+    (seconds: number) => {
+      if (seconds <= 0) return;
+      updateActive((prev) => ({
         ...prev,
-        points: prev.points + addedPoints,
-        currentStreak: nextStreak,
-        bestStreak: nextBestStreak,
-        factStats: {
-          ...prev.factStats,
-          [key]: updatedFact,
-        },
-        tableStats: {
-          ...prev.tableStats,
-          [a]: updatedTableStat,
-        },
-      };
-      nextState.unlockedTrophies = computeUnlockedTrophies(nextState);
-      nextState.unlockedAccessories = computeUnlockedAccessories(nextState);
-      return nextState;
-    });
-  }, []);
+        practiceTimeSeconds: prev.practiceTimeSeconds + seconds,
+      }));
+    },
+    [updateActive]
+  );
+
+  const markFactStudied = useCallback(
+    (table: number, multiplier: number) => {
+      updateActive((prev) => {
+        const current = prev.tableStats[table];
+        if (!current || current.studiedFacts.includes(multiplier)) return prev;
+        const studiedFacts = [...current.studiedFacts, multiplier].sort((a, b) => a - b);
+        const justCompletedTable = studiedFacts.length === 10;
+        const nextStars = prev.stars + (justCompletedTable ? 2 : 0);
+        const nextPoints = prev.points + (justCompletedTable ? 20 : 2);
+        const nextState: AppState = {
+          ...prev,
+          stars: nextStars,
+          points: nextPoints,
+          tableStats: {
+            ...prev.tableStats,
+            [table]: { ...current, studiedFacts },
+          },
+        };
+        nextState.unlockedTrophies = computeUnlockedTrophies(nextState);
+        nextState.unlockedAccessories = computeUnlockedAccessories(nextState);
+        return nextState;
+      });
+    },
+    [updateActive]
+  );
+
+  const recordAnswer = useCallback(
+    (a: number, b: number, isCorrect: boolean) => {
+      updateActive((prev) => {
+        const key = factKey(a, b);
+        const existingFact = prev.factStats[key] || {
+          a,
+          b,
+          attempts: 0,
+          correct: 0,
+          wrong: 0,
+          lastSeen: Date.now(),
+        };
+        const updatedFact = {
+          ...existingFact,
+          attempts: existingFact.attempts + 1,
+          correct: existingFact.correct + (isCorrect ? 1 : 0),
+          wrong: existingFact.wrong + (isCorrect ? 0 : 1),
+          lastSeen: Date.now(),
+        };
+
+        const nextStreak = isCorrect ? prev.currentStreak + 1 : 0;
+        const nextBestStreak = Math.max(prev.bestStreak, nextStreak);
+        const streakBonus = isCorrect && nextStreak > 0 && nextStreak % 3 === 0 ? 5 : 0;
+        const addedPoints = isCorrect ? 10 + streakBonus : 0;
+
+        const tableStat = prev.tableStats[a];
+        const updatedTableStat: TableStat = {
+          ...tableStat,
+          attempts: tableStat.attempts + 1,
+          correct: tableStat.correct + (isCorrect ? 1 : 0),
+        };
+
+        const nextState: AppState = {
+          ...prev,
+          points: prev.points + addedPoints,
+          currentStreak: nextStreak,
+          bestStreak: nextBestStreak,
+          factStats: {
+            ...prev.factStats,
+            [key]: updatedFact,
+          },
+          tableStats: {
+            ...prev.tableStats,
+            [a]: updatedTableStat,
+          },
+        };
+        nextState.unlockedTrophies = computeUnlockedTrophies(nextState);
+        nextState.unlockedAccessories = computeUnlockedAccessories(nextState);
+        return nextState;
+      });
+    },
+    [updateActive]
+  );
 
   const recordActivity = useCallback(
     (
@@ -258,7 +366,7 @@ export function useAppStore() {
         evaluationAccuracy?: number;
       }
     ) => {
-      setState((prev) => {
+      updateActive((prev) => {
         const record: ActivityRecord = {
           id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           date: new Date().toISOString(),
@@ -308,12 +416,12 @@ export function useAppStore() {
         return nextState;
       });
     },
-    []
+    [updateActive]
   );
 
   const recordTimeChallenge = useCallback(
     (duration: 30 | 60 | 120, score: number, correctCount: number, maxStreak: number) => {
-      setState((prev) => {
+      updateActive((prev) => {
         const prevRec = prev.timeChallengeRecords[duration];
         const starsEarned = correctCount >= 15 ? 4 : correctCount >= 8 ? 3 : correctCount >= 3 ? 2 : 1;
         const record: ActivityRecord = {
@@ -347,7 +455,7 @@ export function useAppStore() {
         return nextState;
       });
     },
-    []
+    [updateActive]
   );
 
   const recordGameResult = useCallback(
@@ -361,7 +469,7 @@ export function useAppStore() {
       durationSeconds: number,
       tables: number[]
     ) => {
-      setState((prev) => {
+      updateActive((prev) => {
         const prevGame = prev.gameStats[gameId];
         const record: ActivityRecord = {
           id: `game-${Date.now()}`,
@@ -394,28 +502,39 @@ export function useAppStore() {
         return nextState;
       });
     },
-    []
+    [updateActive]
   );
 
-  const equipAccessory = useCallback((accessoryId: string) => {
-    setState((prev) => {
-      if (!prev.unlockedAccessories.includes(accessoryId)) return prev;
-      return { ...prev, equippedAccessory: accessoryId };
-    });
-  }, []);
+  const equipAccessory = useCallback(
+    (accessoryId: string) => {
+      updateActive((prev) => {
+        if (!prev.unlockedAccessories.includes(accessoryId)) return prev;
+        return { ...prev, equippedAccessory: accessoryId };
+      });
+    },
+    [updateActive]
+  );
 
   const resetProgress = useCallback(() => {
-    const fresh = createInitialState();
-    setState((prev) => ({
-      ...fresh,
-      studentName: prev.studentName,
-      preferences: prev.preferences,
-    }));
-  }, []);
+    updateActive((prev) => {
+      const fresh = createInitialState(prev.studentName, prev.ageGroup, 'explorer');
+      return {
+        ...fresh,
+        profileId: prev.profileId,
+        createdAt: prev.createdAt,
+        preferences: prev.preferences,
+      };
+    });
+  }, [updateActive]);
 
   return {
     state,
+    profiles,
+    selectProfile,
+    createProfile,
+    deleteProfile,
     setStudentName,
+    setAgeGroup,
     updatePreferences,
     addPracticeTime,
     markFactStudied,

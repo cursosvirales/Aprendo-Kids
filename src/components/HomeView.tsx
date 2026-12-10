@@ -1,33 +1,64 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Award,
   BarChart3,
   BookOpen,
   Brain,
+  Check,
   Edit3,
   Gamepad2,
   Grid3X3,
   GraduationCap,
   Star,
   Trophy,
+  Users,
+  X,
   Zap,
 } from 'lucide-react';
 import { APP_IMAGES, getLevelForProgress, TABLE_THEMES } from '../data/tablesData';
-import type { AppState, AppView } from '../types';
+import type { AgeGroup, AppState, AppView } from '../types';
 import { getWeakestFacts } from '../utils/mathEngine';
 import { MultiAvatar } from './MultiAvatar';
 
 interface HomeViewProps {
   state: AppState;
   onSetName: (name: string) => void;
+  onSetAgeGroup: (ageGroup: AgeGroup) => void;
+  onOpenProfiles: () => void;
   onNavigate: (view: AppView, options?: { table?: number; adaptive?: boolean }) => void;
 }
 
-export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate }) => {
+type CategoryFilter = 'todos' | 'aprender' | 'jugar' | 'progreso';
+
+const CATEGORY_TABS: Array<{ id: CategoryFilter; label: string }> = [
+  { id: 'todos', label: 'Todos' },
+  { id: 'aprender', label: 'Aprender' },
+  { id: 'jugar', label: 'Jugar' },
+  { id: 'progreso', label: 'Progreso' },
+];
+
+const AGE_GROUPS: AgeGroup[] = ['6-7', '8-9', '10-12'];
+
+export const HomeView: React.FC<HomeViewProps> = ({
+  state,
+  onSetName,
+  onSetAgeGroup,
+  onOpenProfiles,
+  onNavigate,
+}) => {
   const [nameInput, setNameInput] = useState(state.studentName);
-  const [editingName, setEditingName] = useState(!state.studentName);
+  const [onboardingAge, setOnboardingAge] = useState<AgeGroup>(state.ageGroup);
+  const [editingInlineName, setEditingInlineName] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('todos');
   const [heroImgError, setHeroImgError] = useState(false);
+
+  // Keep local draft synced when active profile changes
+  useEffect(() => {
+    setNameInput(state.studentName);
+    setOnboardingAge(state.ageGroup);
+    setEditingInlineName(false);
+  }, [state.profileId, state.studentName, state.ageGroup]);
 
   const masteredCount = Object.values(state.tableStats).filter((t) => t.mastered).length;
   const studiedCount = Object.values(state.tableStats).filter((t) => t.studiedFacts.length > 0).length;
@@ -35,7 +66,14 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
   const overallPercent = Math.round(
     (masteredCount * 100 +
       Object.values(state.tableStats).reduce(
-        (acc, t) => acc + (t.mastered ? 0 : Math.min(80, t.studiedFacts.length * 5 + (t.evaluationScores.some((s) => s >= 90) ? 30 : 0))),
+        (acc, t) =>
+          acc +
+          (t.mastered
+            ? 0
+            : Math.min(
+                80,
+                t.studiedFacts.length * 5 + (t.evaluationScores.some((s) => s >= 90) ? 30 : 0)
+              )),
         0
       )) /
       10
@@ -45,16 +83,25 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
     TABLE_THEMES.find((t) => !state.tableStats[t.table]?.mastered)?.table || 1;
   const weakestFacts = getWeakestFacts(state.factStats, 3);
 
-  const handleSaveName = (e: React.FormEvent) => {
+  const handleOnboardingSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = nameInput.trim();
+    if (!trimmed) return;
+    onSetAgeGroup(onboardingAge);
+    onSetName(trimmed);
+  };
+
+  const handleInlineNameSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = nameInput.trim();
     if (!trimmed) return;
     onSetName(trimmed);
-    setEditingName(false);
+    setEditingInlineName(false);
   };
 
   const menuCards: Array<{
     view: AppView;
+    category: Exclude<CategoryFilter, 'todos'>;
     title: string;
     subtitle: string;
     icon: React.ReactNode;
@@ -64,6 +111,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
   }> = [
     {
       view: 'learn',
+      category: 'aprender',
       title: 'Aprender las tablas',
       subtitle: 'Explora del 1 al 10 con grupos de objetos, suma repetida y voz en español.',
       icon: <BookOpen className="w-6 h-6" />,
@@ -73,6 +121,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
     },
     {
       view: 'games',
+      category: 'jugar',
       title: 'Juegos educativos',
       subtitle: 'Globos, carreras, memoria, aventura espacial y el tesoro matemático.',
       icon: <Gamepad2 className="w-6 h-6" />,
@@ -82,6 +131,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
     },
     {
       view: 'practice',
+      category: 'aprender',
       title: 'Practicar',
       subtitle: '5 modalidades interactivas, pistas visuales y sesiones adaptativas.',
       icon: <Brain className="w-6 h-6" />,
@@ -91,6 +141,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
     },
     {
       view: 'time-challenge',
+      category: 'jugar',
       title: 'Desafío contra reloj',
       subtitle: 'Supera tu récord respondiendo en 30, 60 o 120 segundos.',
       icon: <Zap className="w-6 h-6" />,
@@ -100,6 +151,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
     },
     {
       view: 'pythagorean',
+      category: 'aprender',
       title: 'Tabla pitagórica',
       subtitle: 'Interactiva con diagonal de cuadrados perfectos y modo desafío.',
       icon: <Grid3X3 className="w-6 h-6" />,
@@ -109,6 +161,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
     },
     {
       view: 'achievements',
+      category: 'progreso',
       title: 'Mis logros',
       subtitle: 'Medallas por tabla, trofeos de retos y accesorios para vestir a Multi.',
       icon: <Trophy className="w-6 h-6" />,
@@ -118,6 +171,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
     },
     {
       view: 'progress',
+      category: 'progreso',
       title: 'Mi progreso',
       subtitle: 'Panel para padres y profesores con gráficos, refuerzos e informe imprimible.',
       icon: <BarChart3 className="w-6 h-6" />,
@@ -127,17 +181,26 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
     },
     {
       view: 'diploma',
+      category: 'progreso',
       title: 'Mi diploma',
       subtitle: 'Certificado personalizado de Maestro de las tablas listo para imprimir y PDF.',
       icon: <GraduationCap className="w-6 h-6" />,
       accentBg: '#FFFBEB',
       accentColor: '#B45309',
-      meta: masteredCount === 10 ? '¡Diploma desbloqueado!' : `${masteredCount}/10 tablas para desbloquear`,
+      meta:
+        masteredCount === 10
+          ? '¡Diploma desbloqueado!'
+          : `${masteredCount}/10 tablas para desbloquear`,
     },
   ];
 
-  // Welcome onboarding screen when no student name yet
-  if (editingName) {
+  const visibleCards =
+    categoryFilter === 'todos'
+      ? menuCards
+      : menuCards.filter((card) => card.category === categoryFilter);
+
+  // Welcome onboarding screen on first visit (when studentName is empty)
+  if (!state.studentName) {
     return (
       <section className="mx-auto max-w-5xl py-4 sm:py-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 rounded-3xl overflow-hidden bg-white border border-slate-200 shadow-sm items-stretch">
@@ -184,12 +247,16 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
             </div>
 
             <p className="mt-4 text-slate-600 leading-relaxed">
-              Escribe tu nombre o apodo para guardar tus estrellas, medallas y preparar tu diploma personalizado. No pedimos ningún otro dato personal.
+              Escribe tu nombre o apodo para guardar tus estrellas, medallas y preparar tu diploma
+              personalizado. No pedimos ningún otro dato personal.
             </p>
 
-            <form onSubmit={handleSaveName} className="mt-6 space-y-4">
+            <form onSubmit={handleOnboardingSubmit} className="mt-6 space-y-4">
               <div>
-                <label htmlFor="student-name-input" className="block text-sm font-semibold text-slate-800 mb-2">
+                <label
+                  htmlFor="student-name-input"
+                  className="block text-sm font-semibold text-slate-800 mb-2"
+                >
                   Tu nombre o apodo
                 </label>
                 <input
@@ -205,7 +272,32 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div>
+                <span className="block text-xs font-semibold text-slate-600 mb-2">
+                  Rango de edad (opcional)
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {AGE_GROUPS.map((group) => {
+                    const selected = onboardingAge === group;
+                    return (
+                      <button
+                        key={group}
+                        type="button"
+                        onClick={() => setOnboardingAge(group)}
+                        className={`rounded-xl border py-2 text-xs sm:text-sm font-bold transition-colors ${
+                          selected
+                            ? 'border-blue-600 bg-blue-50 text-blue-700'
+                            : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                        }`}
+                      >
+                        {group} años
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
                   type="submit"
                   className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 rounded-2xl bg-blue-600 px-6 py-3.5 text-base font-bold text-white hover:bg-blue-700 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
@@ -213,18 +305,6 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
                   ¡Comenzar aventura!
                   <ArrowRight className="w-5 h-5" />
                 </button>
-                {state.studentName && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNameInput(state.studentName);
-                      setEditingName(false);
-                    }}
-                    className="rounded-2xl border border-slate-300 px-5 py-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-                  >
-                    Cancelar
-                  </button>
-                )}
               </div>
             </form>
           </div>
@@ -243,23 +323,67 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
               <div className="flex flex-wrap items-center gap-4">
                 <MultiAvatar accessory={state.equippedAccessory} size="lg" />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 truncate">
-                      ¡Hola, {state.studentName}!
-                    </h1>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNameInput(state.studentName);
-                        setEditingName(true);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors"
-                      title="Cambiar nombre o apodo"
+                  {editingInlineName ? (
+                    <form
+                      onSubmit={handleInlineNameSubmit}
+                      className="flex flex-wrap items-center gap-2"
                     >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      Cambiar
-                    </button>
-                  </div>
+                      <input
+                        type="text"
+                        maxLength={28}
+                        required
+                        autoFocus
+                        aria-label="Editar nombre o apodo"
+                        value={nameInput}
+                        onChange={(e) => setNameInput(e.target.value)}
+                        className="w-48 sm:w-56 rounded-xl border-2 border-blue-500 bg-white px-3 py-1.5 font-display text-lg font-bold text-slate-900 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 transition-colors"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        Guardar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNameInput(state.studentName);
+                          setEditingInlineName(false);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        Cancelar
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 truncate">
+                        ¡Hola, {state.studentName}!
+                      </h1>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNameInput(state.studentName);
+                          setEditingInlineName(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors"
+                        title="Cambiar nombre o apodo"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        Cambiar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenProfiles}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 hover:bg-blue-100 transition-colors"
+                      >
+                        <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                        Perfiles ({state.ageGroup} años)
+                      </button>
+                    </div>
+                  )}
                   <p className="mt-1 text-sm sm:text-base text-slate-600">
                     ¡Aprende, juega y conviértete en un maestro de las multiplicaciones!
                   </p>
@@ -277,7 +401,10 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
                 <div>
                   <p className="text-xs font-medium text-slate-500">Estrellas acumuladas</p>
                   <p className="mt-0.5 font-display text-xl sm:text-2xl font-bold text-amber-600 tabular-nums flex items-center gap-1.5">
-                    <Star className="w-5 h-5 fill-amber-400 text-amber-500 shrink-0" aria-hidden="true" />
+                    <Star
+                      className="w-5 h-5 fill-amber-400 text-amber-500 shrink-0"
+                      aria-hidden="true"
+                    />
                     {state.stars}
                   </p>
                 </div>
@@ -329,7 +456,8 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
               {weakestFacts.length >= 2 ? (
                 <>
                   <p className="font-display text-lg font-bold mt-0.5">
-                    Refuerza tus multiplicaciones clave ({weakestFacts.map((f) => `${f.a}×${f.b}`).join(', ')})
+                    Refuerza tus multiplicaciones clave (
+                    {weakestFacts.map((f) => `${f.a}×${f.b}`).join(', ')})
                   </p>
                   <button
                     type="button"
@@ -360,19 +488,51 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
         </div>
       </section>
 
-      {/* Main 8-button Navigation Grid */}
+      {/* Main 8-button Navigation Grid with Category Filter Bar */}
       <section aria-labelledby="main-activities-heading">
-        <div className="flex items-baseline justify-between gap-4 mb-4">
-          <h2 id="main-activities-heading" className="font-display text-2xl font-bold text-slate-900">
-            ¿Qué quieres hacer hoy?
-          </h2>
-          <p className="text-sm text-slate-500 hidden sm:block">
-            Todas las tablas del 1 al 10 están abiertas desde el primer día
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+          <div>
+            <h2
+              id="main-activities-heading"
+              className="font-display text-2xl font-bold text-slate-900"
+            >
+              ¿Qué quieres hacer hoy?
+            </h2>
+            <p className="text-sm text-slate-500 mt-0.5">
+              Todas las tablas del 1 al 10 están abiertas desde el primer día
+            </p>
+          </div>
+
+          {/* Segmented category filter bar aligned with proyecto-aprendo */}
+          <div
+            role="tablist"
+            aria-label="Filtrar actividades"
+            className="inline-flex items-center gap-1 rounded-xl bg-slate-200/70 p-1"
+          >
+            {CATEGORY_TABS.map((tab) => {
+              const active = categoryFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setCategoryFilter(tab.id)}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-bold transition-all whitespace-nowrap ${
+                    active
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {menuCards.map((card) => (
+          {visibleCards.map((card) => (
             <button
               key={card.view}
               type="button"
@@ -394,9 +554,17 @@ export const HomeView: React.FC<HomeViewProps> = ({ state, onSetName, onNavigate
                 </h3>
                 <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">{card.subtitle}</p>
               </div>
-              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-slate-500">
-                <span>{card.meta}</span>
-                <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all" />
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-500 tabular-nums truncate">
+                  {card.meta}
+                </span>
+                <span
+                  className="inline-flex items-center gap-1 font-bold shrink-0"
+                  style={{ color: card.accentColor }}
+                >
+                  Entrar
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                </span>
               </div>
             </button>
           ))}

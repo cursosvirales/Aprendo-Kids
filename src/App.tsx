@@ -1,29 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import {
-  Music,
-  SlidersHorizontal,
-  Sparkles,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
+import { ArrowLeft, Volume2, VolumeX } from 'lucide-react';
 import { AchievementsView } from './components/AchievementsView';
 import { DiplomaView } from './components/DiplomaView';
 import { GamesHubView } from './components/GamesHubView';
 import { HomeView } from './components/HomeView';
 import { LearnTablesView } from './components/LearnTablesView';
 import { PracticeView } from './components/PracticeView';
+import { ProfileModal } from './components/ProfileModal';
 import { ProgressPanelView } from './components/ProgressPanelView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { PythagoreanView } from './components/PythagoreanView';
+import { SettingsModal } from './components/SettingsModal';
 import { TimeChallengeView } from './components/TimeChallengeView';
-import { APP_IMAGES } from './data/tablesData';
+import { APP_IMAGES, getLevelForProgress } from './data/tablesData';
 import { useAppStore } from './store/useAppStore';
 import type { AppView } from './types';
 import {
-  getBestSpanishVoice,
-  getSpanishVoices,
   playClickSound,
   setBackgroundMusic,
   setPreferredVoiceURI,
@@ -39,10 +32,58 @@ const NAV_ITEMS: Array<{ view: AppView; label: string }> = [
   { view: 'progress', label: 'Progreso' },
 ];
 
+const VIEW_META: Record<Exclude<AppView, 'home'>, { title: string; welcome: string }> = {
+  learn: {
+    title: 'Aprender las tablas',
+    welcome:
+      'Bienvenido al módulo para aprender las tablas del uno al diez. Selecciona una tabla y toca cada multiplicación para escucharla y ver los grupos de objetos.',
+  },
+  practice: {
+    title: 'Practicar',
+    welcome:
+      '¡Hora de practicar! Elige una o varias tablas y escoge tu modalidad favorita para ganar estrellas y dominar cada tabla.',
+  },
+  games: {
+    title: 'Juegos educativos',
+    welcome:
+      '¡A aprender jugando! Elige entre cinco minijuegos de multiplicaciones y supera nuevos niveles.',
+  },
+  'time-challenge': {
+    title: 'Desafío contra reloj',
+    welcome:
+      'Prepárate para el desafío contra reloj. Elige treinta, sesenta o ciento veinte segundos y supera tu récord personal.',
+  },
+  pythagorean: {
+    title: 'Tabla pitagórica',
+    welcome:
+      'Explora la tabla pitagórica interactiva. Toca cualquier casilla para resaltar su fila y columna, o activa el modo desafío.',
+  },
+  achievements: {
+    title: 'Mis logros',
+    welcome:
+      'Aquí están tus medallas por tabla, trofeos de retos y los accesorios desbloqueables para vestir a Multi.',
+  },
+  progress: {
+    title: 'Mi progreso',
+    welcome:
+      'Panel de progreso para padres y profesores. Revisa las tablas dominadas, el historial de actividades y los refuerzos sugeridos.',
+  },
+  diploma: {
+    title: 'Mi diploma',
+    welcome:
+      '¡Tu diploma personalizado de Maestro de las tablas de multiplicar! Domina las diez tablas para descargarlo e imprimirlo.',
+  },
+};
+
 export default function App() {
   const {
     state,
+    profiles,
+    selectProfile,
+    createProfile,
+    deleteProfile,
     setStudentName,
+    setAgeGroup,
     updatePreferences,
     addPracticeTime,
     markFactStudied,
@@ -58,24 +99,15 @@ export default function App() {
   const [focusedTable, setFocusedTable] = useState<number | null>(null);
   const [startAdaptive, setStartAdaptive] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [profilesOpen, setProfilesOpen] = useState(false);
 
-  // Sync preferred voice and refresh when browser finishes loading voices
+  const masteredCount = Object.values(state.tableStats).filter((t) => t.mastered).length;
+  const levelInfo = getLevelForProgress(state.points, masteredCount);
+
+  // Sync preferred voice URI
   useEffect(() => {
     setPreferredVoiceURI(state.preferences.voiceURI || null);
   }, [state.preferences.voiceURI]);
-
-  useEffect(() => {
-    const syncVoices = () => setAvailableVoices(getSpanishVoices());
-    syncVoices();
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.addEventListener?.('voiceschanged', syncVoices);
-      return () => {
-        window.speechSynthesis.removeEventListener?.('voiceschanged', syncVoices);
-      };
-    }
-    return undefined;
-  }, [settingsOpen]);
 
   // Sync optional background music loop
   useEffect(() => {
@@ -100,6 +132,8 @@ export default function App() {
     setView(nextView);
     window.scrollTo({ top: 0, behavior: state.preferences.reducedMotion ? 'auto' : 'smooth' });
   };
+
+  const currentMeta = view !== 'home' ? VIEW_META[view] : null;
 
   return (
     <div translate="no" className="notranslate min-h-screen flex flex-col bg-[#F6F9FC] text-slate-900">
@@ -158,7 +192,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              aria-label="Abrir sonido y accesibilidad"
+              aria-label="Abrir sonido y ajustes"
               className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
             >
               {state.preferences.soundEnabled ? (
@@ -193,9 +227,46 @@ export default function App() {
 
       {/* Main Content Workspace */}
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 sm:py-8">
+        {/* Unified Sub-View Header Bar aligned with proyecto-aprendo */}
+        {currentMeta && (
+          <div className="no-print mb-6 pb-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+              <button
+                type="button"
+                onClick={() => navigate('home')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-blue-600"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                <span>Inicio</span>
+              </button>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-500 tabular-nums truncate">
+                  Nivel {levelInfo.level} · {state.stars} estrellas ·{' '}
+                  {state.studentName || 'Estudiante'}
+                </p>
+                <p
+                  translate="no"
+                  className="notranslate font-display text-lg sm:text-xl font-bold text-slate-900 truncate"
+                >
+                  {currentMeta.title}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => speakSpanish(currentMeta.welcome, true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-blue-50 px-3.5 py-2 text-xs sm:text-sm font-bold text-blue-700 hover:bg-blue-100 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-blue-600"
+            >
+              <Volume2 className="w-4 h-4" aria-hidden="true" />
+              <span>Escuchar bienvenida</span>
+            </button>
+          </div>
+        )}
+
         <AnimatePresence mode="wait">
           <motion.div
-            key={view}
+            key={`${state.profileId}-${view}`}
             initial={state.preferences.reducedMotion ? false : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={state.preferences.reducedMotion ? undefined : { opacity: 0, y: -6 }}
@@ -205,6 +276,8 @@ export default function App() {
               <HomeView
                 state={state}
                 onSetName={setStudentName}
+                onSetAgeGroup={setAgeGroup}
+                onOpenProfiles={() => setProfilesOpen(true)}
                 onNavigate={navigate}
               />
             )}
@@ -288,18 +361,19 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      {/* Clean Quiet Footer */}
-      <footer className="no-print border-t border-slate-200 bg-white mt-8">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
+      {/* Clean Quiet Footer aligned with proyecto-aprendo */}
+      <footer className="no-print border-t border-slate-200 bg-white mt-12">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
           <div className="flex items-center gap-3">
             <img
               src={APP_IMAGES.logo}
               alt="Aprendo Kids"
               referrerPolicy="no-referrer"
-              className="h-9 w-auto object-contain shrink-0"
+              className="h-8 w-auto object-contain shrink-0"
             />
             <p>
-              <strong>Aprendo Kids – La aventura de multiplicar</strong> · Complemento digital del Mural de las tablas del 1 al 10.
+              <strong>Aprendo Kids – La aventura de multiplicar</strong> · Complemento digital del
+              Mural de las tablas del 1 al 10.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4">
@@ -329,157 +403,32 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Sound, Accessibility & PWA Install Drawer/Modal */}
-      {settingsOpen && (
-        <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="settings-modal-title"
-        >
-          <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-6 shadow-xl space-y-5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <SlidersHorizontal className="w-5 h-5 text-blue-600" />
-                <h2 id="settings-modal-title" className="font-display text-xl font-bold text-slate-900">
-                  Sonido y accesibilidad
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(false)}
-                aria-label="Cerrar ajustes"
-                className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* Modular Sound & Accessibility Settings Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        state={state}
+        profilesCount={profiles.length}
+        onClose={() => setSettingsOpen(false)}
+        onUpdatePreferences={updatePreferences}
+        onOpenProfiles={() => setProfilesOpen(true)}
+      />
 
-            <div className="space-y-3">
-              {/* Sound Effects */}
-              <label className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 p-3.5 cursor-pointer hover:bg-slate-50">
-                <div className="flex items-center gap-3">
-                  <Volume2 className="w-5 h-5 text-blue-600 shrink-0" />
-                  <div>
-                    <p className="text-sm font-bold text-slate-900">Efectos de sonido</p>
-                    <p className="text-xs text-slate-500">Sonidos alegres al responder y celebrar.</p>
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={state.preferences.soundEnabled}
-                  onChange={(e) => updatePreferences({ soundEnabled: e.target.checked })}
-                  className="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                />
-              </label>
-
-              {/* Spanish Narration */}
-              <div className="rounded-2xl border border-slate-200 p-3.5 space-y-3">
-                <label className="flex items-center justify-between gap-4 cursor-pointer">
-                  <div className="flex items-center gap-3">
-                    <Volume2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">Narración en español (voz femenina latina)</p>
-                      <p className="text-xs text-slate-500">Lee en voz alta las multiplicaciones.</p>
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={state.preferences.voiceEnabled}
-                    onChange={(e) => {
-                      if (!e.target.checked) stopSpeech();
-                      updatePreferences({ voiceEnabled: e.target.checked });
-                    }}
-                    className="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                  />
-                </label>
-
-                {state.preferences.voiceEnabled && (
-                  <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
-                    <select
-                      aria-label="Seleccionar voz en español"
-                      value={state.preferences.voiceURI || getBestSpanishVoice()?.voiceURI || ''}
-                      onChange={(e) => {
-                        const uri = e.target.value;
-                        setPreferredVoiceURI(uri || null);
-                        updatePreferences({ voiceURI: uri || undefined });
-                      }}
-                      className="flex-1 min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-blue-600 focus:outline-none"
-                    >
-                      {availableVoices.length === 0 ? (
-                        <option value="">Voz femenina latina (es-MX)</option>
-                      ) : (
-                        availableVoices.map((v) => (
-                          <option key={v.voiceURI} value={v.voiceURI}>
-                            {v.name} ({v.lang})
-                          </option>
-                        ))
-                      )}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        speakSpanish(
-                          '¡Hola! Soy Multi. Tres por cuatro es igual a doce.',
-                          true
-                        )
-                      }
-                      className="shrink-0 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition-colors"
-                    >
-                      Probar voz
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Optional Kids Background Music */}
-              <label className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 p-3.5 cursor-pointer hover:bg-slate-50">
-                <div className="flex items-center gap-3">
-                  <Music className="w-5 h-5 text-amber-600 shrink-0" />
-                  <div>
-                    <p className="text-sm font-bold text-slate-900">Música infantil de fondo</p>
-                    <p className="text-xs text-slate-500">Melodía suave y alegre opcional.</p>
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={state.preferences.musicEnabled}
-                  onChange={(e) => updatePreferences({ musicEnabled: e.target.checked })}
-                  className="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                />
-              </label>
-
-              {/* Reduced Motion */}
-              <label className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 p-3.5 cursor-pointer hover:bg-slate-50">
-                <div className="flex items-center gap-3">
-                  <Sparkles className="w-5 h-5 text-violet-600 shrink-0" />
-                  <div>
-                    <p className="text-sm font-bold text-slate-900">Reducir animaciones</p>
-                    <p className="text-xs text-slate-500">Desactiva confeti y transiciones móviles.</p>
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={state.preferences.reducedMotion}
-                  onChange={(e) => updatePreferences({ reducedMotion: e.target.checked })}
-                  className="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                />
-              </label>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 pt-2">
-              <PWAInstallButton />
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(false)}
-                className="ml-auto rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-700"
-              >
-                Listo
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Multi-Student Profile Switcher & Creator Modal */}
+      <ProfileModal
+        open={profilesOpen}
+        profiles={profiles}
+        activeProfileId={state.profileId}
+        onClose={() => setProfilesOpen(false)}
+        onSelectProfile={(id) => {
+          selectProfile(id);
+          setView('home');
+        }}
+        onCreateProfile={(name, ageGroup) => {
+          createProfile(name, ageGroup);
+          setView('home');
+        }}
+        onDeleteProfile={deleteProfile}
+      />
 
       <OfflineIndicator />
     </div>
