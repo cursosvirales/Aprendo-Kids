@@ -1,0 +1,6 @@
+{
+  "name": "Aprendo Kids – La aventura de multiplicar",
+  "description": "¡Aprende, juega y conviértete en un maestro de las multiplicaciones! Aplicación educativa interactiva para dominar las tablas del 1 al 10.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
